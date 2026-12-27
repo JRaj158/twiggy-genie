@@ -270,13 +270,16 @@ async function discoverGeminiFlashModels(apiKey,excludeModel){
       .filter(m=>Array.isArray(m.supportedGenerationMethods)&&m.supportedGenerationMethods.includes('generateContent'))
       .map(m=>String(m.name??'').replace(/^models\//,''))
       .filter(name=>/^gemini-/i.test(name)&&/flash/i.test(name)&&name!==exclude&&!/tts|image|audio|embedding|robotics|computer|live|thinking-exp|1\.5|2\.0/i.test(name));
-    // Prefer newest version number and non-lite/lite flash cleanly (descending sort puts latest versions first).
+    // Prefer fast flash-lite / stable flash models first (lowest latency, highest free-tier quota, no heavy thinking stalls).
     candidates.sort((a,b)=>{
-      const va=parseFloat(a.match(/gemini-(\d+(?:\.\d+)?)/i)?.[1]??'0');
-      const vb=parseFloat(b.match(/gemini-(\d+(?:\.\d+)?)/i)?.[1]??'0');
-      if(vb!==va)return vb-va;
-      const la=a.includes('lite')?1:0, lb=b.includes('lite')?1:0;
-      return lb-la||a.localeCompare(b);
+      const score=n=>{
+        let s=0;
+        if(n.includes('lite'))s+=100;
+        if(!n.includes('preview')&&!n.includes('exp'))s+=40;
+        const v=parseFloat(n.match(/gemini-(\d+(?:\.\d+)?)/i)?.[1]??'0');
+        return s+v*10;
+      };
+      return score(b)-score(a)||a.localeCompare(b);
     });
     return candidates;
   }catch{return [];}
@@ -295,18 +298,18 @@ async function invokeGeminiModel(apiKey,modelName,text,context,parameters){
       toolConfig:{functionCallingConfig:{mode:'ANY',allowedFunctionNames:['parse_order_intent']}},
       generationConfig:{temperature:0}
     }),
-    signal:AbortSignal.timeout(15000)
+    signal:AbortSignal.timeout(8000)
   });
   if(!response.ok){
-    const errText=(await response.text().catch(()=>'')).slice(0,160);
-    const err=Error(`Gemini HTTP ${response.status}: ${errText}`);
+    const errText=(await response.text().catch(()=>'')).slice(0,140);
+    const err=Error(`[${cleanModel}] HTTP ${response.status}: ${errText}`);
     err.status=response.status;
     throw err;
   }
   const body=await response.json();
   const parts=body.candidates?.[0]?.content?.parts??[];
   const fc=parts.find(p=>p.functionCall)?.functionCall;
-  if(!fc?.args)throw Error('Gemini returned no functionCall');
+  if(!fc?.args)throw Error(`[${cleanModel}] returned no functionCall`);
   return {
     rawArgs:fc.args,
     usedModel:cleanModel,
@@ -317,19 +320,20 @@ async function invokeGeminiModel(apiKey,modelName,text,context,parameters){
 
 async function callGeminiNative(apiKey,model,text,context,parameters){
   const primary=resolvedGeminiModel||model;
+  const isRetryable=e=>!e.status||[404,429,500,502,503,504].includes(e.status)||e.name==='TimeoutError'||e.name==='AbortError';
   try{
     return await invokeGeminiModel(apiKey,primary,text,context,parameters);
   }catch(e){
-    if(e.status!==404)throw e;
+    if(!isRetryable(e))throw e;
     resolvedGeminiModel=null;
     const discovered=await discoverGeminiFlashModels(apiKey,primary);
     let lastErr=e;
-    for(const cand of discovered.slice(0,3)){
+    for(const cand of discovered.slice(0,4)){
       try{
         const ok=await invokeGeminiModel(apiKey,cand,text,context,parameters);
         resolvedGeminiModel=cand;
         return ok;
-      }catch(err){lastErr=err;if(err.status!==404)throw err;}
+      }catch(err){lastErr=err;if(!isRetryable(err))throw err;}
     }
     throw lastErr;
   }
