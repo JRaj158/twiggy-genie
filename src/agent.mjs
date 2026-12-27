@@ -173,8 +173,8 @@ export async function respond(commerce,text,env={},emit=()=>{}){
     usage=parsed.usage;
     let q=parsed.plan, context=initial.chat.context??{};
 
-    // Bonus: Group order via shared link
-    if(q.group_order){
+    // Bonus: Group order via shared link (only when explicitly creating a group link, never on normal bulk orders like "10 biryanis for the office")
+    if(q.group_order&&!q.dish&&!q.quantity){
       const group=await commerce.store.createGroup(commerce.userId,`${initial.profile.city} Group Order`);
       return finish(`Group order started! Share this link with friends so they can add items from ${group.city}:\n/group/${group.code}\nWhen everyone is done, open the Group Order panel to import items into your cart with full safety & budget checks.`,'group',{group});
     }
@@ -185,8 +185,8 @@ export async function respond(commerce,text,env={},emit=()=>{}){
     }
     const s=await commerce.read(), p=s.profile;
 
-    // Bonus: Time-of-day & weather-aware suggestions (strictly applying message budget, allergen, diet, spice & ETA constraints!)
-    if(q.suggest_context){
+    // Bonus: Time-of-day & weather-aware suggestions (only when asking for suggestions/weather/time, never overriding direct order verbs like "mangwa do"/"order")
+    if(q.suggest_context&&!/\b(order|mangwa|buy|add)\b/i.test(text)){
       const effectiveMaxPrice=Math.min(p.budget,q.budget??Infinity);
       const filters={
         max_price:effectiveMaxPrice,

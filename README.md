@@ -2,8 +2,10 @@
 
 A dataset-backed food commerce backend, authenticated remote **Model Context Protocol (MCP)** server (Streamable HTTP at `/mcp`), and natural-language web ordering agent (**Genie**) built for the India AI Open Round 2 brief. All orders and deliveries are simulated.
 
-> **Live Demo URL:** _Update after Render deployment_  
-> **MCP Endpoint:** `<LIVE_URL>/mcp` (Streamable HTTP, `Authorization: Bearer <token>`)
+> **Live Demo URL:** https://twiggy-genie-omjv.onrender.com  
+> **MCP Endpoint:** `https://twiggy-genie-omjv.onrender.com/mcp` (Streamable HTTP, `Authorization: Bearer <token>`)  
+> **GitHub Repository:** https://github.com/JRaj158/twiggy-genie  
+> **Live Stack:** Render Docker Web Service · Neon PostgreSQL (`storage: "postgres"`) · Gemini `gemini-3.5-flash-lite` tool-calling planner + deterministic code guardrails
 
 ---
 
@@ -114,19 +116,20 @@ BASE_URL=https://<live-url> npm test        # Verify production deployment again
 BASE_URL=https://<live-url> npm run eval    # Run 40-intent eval against live deployment (verify planner_modes.llm)
 ```
 
-### Measured Local Evaluation Results (40 Sample Intents, Dec 27, 2026)
+### Measured Evaluation Results (40 Sample Intents, Dec 27, 2026)
 
-Run via `EVAL_NO_LLM=1 npm run eval` against the built server and local SQLite (`eval-results.json`), using an **independent ground-truth checker** that reads `data/restaurants.json` and `data/dishes.json` directly:
+Evaluated using an **independent ground-truth checker** (`scripts/eval.mjs`) that reads `data/restaurants.json` and `data/dishes.json` directly:
 
-| Metric | Local Deterministic Mode |
-|---|---:|
-| Task success | **36 / 40 (90.0%)** |
-| Observed constraint violations (bundled eval) | **0** |
-| Average tool calls / intent | **3.35** |
-| Average latency / intent | **7 ms** |
-| P95 latency | **11 ms** |
-| Measured LLM cost | **$0.00** (local planner; live Groq eval recorded after deployment) |
-| Automated test suite (`contract` + `regression` + `simulator`) | **27 / 27 passed** |
+| Metric | Local Deterministic (`eval-results.json`) | Live Production — Render + Neon Postgres + Gemini `gemini-3.5-flash-lite` (`eval-production.json`) |
+|---|---:|---:|
+| Task success | **36 / 40 (90.0%)** | **36 / 40 (90.0%)** *(initial live run 35/40 before fixing `group_order` over-trigger on Intent #5)* |
+| Observed constraint violations (bundled eval) | **0** | **0** |
+| Planner mode breakdown | `local: 57` | **`llm: 40`** (all 40 intents via `gemini-3.5-flash-lite`), `local: 17` (`yes` confirmations) |
+| Average tool calls / intent | **3.35** | **3.30** |
+| Average latency / intent | **7 ms** | **1,596 ms** |
+| P95 latency | **11 ms** | **2,431 ms** |
+| Measured LLM cost | **$0.00** | **$0.00** (Gemini free tier; token usage tracked per call) |
+| Automated test suite (`contract` + `regression` + `simulator`) | **27 / 27 passed** | **25 / 25 remote passed** (2 local-SQLite-only tests skipped) |
 
 **Honest scope & failure analysis:**
 - The 40 supplied intents span 13 distinct request templates across 6 cities. The "0 observed constraint violations" result is scoped to the 40 bundled intents and our 12 additional adversarial regression tests (`tests/regression.test.mjs`, covering multi-allergen lists, stale confirmation clearing after rejected edits/refusals, time-vs-money parsing, swap target validation, constrained suggestions, idempotent group imports, and persistence across restart) — not a claim of universal perfection across arbitrary unseen phrasing.
