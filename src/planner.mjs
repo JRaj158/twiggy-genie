@@ -237,6 +237,84 @@ function cleanToolParameters(){
   return stripUnsupportedJsonSchema(z.toJSONSchema(schema));
 }
 
+export function toGeminiSchema(node){
+  if(!node||typeof node!=='object')return node;
+  if(Array.isArray(node))return node.map(toGeminiSchema);
+  const out={};
+  for(const [k,v] of Object.entries(node)){
+    if(k==='type'&&typeof v==='string'){out.type=v.toUpperCase();continue;}
+    if(k==='properties'&&v&&typeof v==='object'){
+      out.properties=Object.fromEntries(Object.entries(v).map(([pk,pv])=>[pk,toGeminiSchema(pv)]));
+      continue;
+    }
+    if(k==='items'){out.items=toGeminiSchema(v);continue;}
+    if(['enum','description','required'].includes(k))out[k]=v;
+  }
+  return out;
+}
+
+const SYSTEM_PROMPT='You are Twiggy Genie’s structured intent extractor for an Indian food delivery app (English and Hinglish). Extract ordering constraints ONLY by calling parse_order_intent. Omit unstated fields (do not set null). Never approve or place orders. Never invent restaurant or dish names. Extract EVERY allergen mentioned in exclusion lists (e.g. "without peanuts and dairy" -> ["peanut","dairy"]). Distinguish time limits ("within 30 minutes" -> eta=30, NOT budget) from money budgets ("under 300" -> budget=300). "add two masala dosas" is a normal add/order (omit change), while "make it two" is change="quantity". For swaps like "swap paneer for dosa", set change="swap", target_dish="paneer", dish="dosa". spice_level is 0 (none) to 5 (extra spicy). Set ambiguous=true if the user request is too vague to pick food (e.g. "something nice").';
+
+async function callGeminiNative(apiKey,model,text,context,parameters){
+  const cleanModel=model.replace(/^models\//,'');
+  const url=`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`;
+  const response=await fetch(url,{
+    method:'POST',
+    headers:{'x-goog-api-key':apiKey,'Content-Type':'application/json'},
+    body:JSON.stringify({
+      systemInstruction:{parts:[{text:SYSTEM_PROMPT}]},
+      contents:[{role:'user',parts:[{text:JSON.stringify({text,context})}]}],
+      tools:[{functionDeclarations:[{name:'parse_order_intent',description:'Extract explicit food ordering intent and constraints',parameters:toGeminiSchema(parameters)}]}],
+      toolConfig:{functionCallingConfig:{mode:'ANY',allowedFunctionNames:['parse_order_intent']}},
+      generationConfig:{temperature:0}
+    }),
+    signal:AbortSignal.timeout(15000)
+  });
+  if(!response.ok){
+    const errText=(await response.text().catch(()=>'')).slice(0,160);
+    throw Error(`Gemini HTTP ${response.status}: ${errText}`);
+  }
+  const body=await response.json();
+  const parts=body.candidates?.[0]?.content?.parts??[];
+  const fc=parts.find(p=>p.functionCall)?.functionCall;
+  if(!fc?.args)throw Error('Gemini returned no functionCall');
+  return {
+    rawArgs:fc.args,
+    input:body.usageMetadata?.promptTokenCount??0,
+    output:body.usageMetadata?.candidatesTokenCount??0
+  };
+}
+
+async function callOpenAiCompat(baseUrl,apiKey,model,text,context,parameters){
+  const response=await fetch(baseUrl+'/chat/completions',{
+    method:'POST',
+    headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
+    body:JSON.stringify({
+      model,
+      temperature:0,
+      messages:[
+        {role:'system',content:SYSTEM_PROMPT},
+        {role:'user',content:JSON.stringify({text,context})}
+      ],
+      tools:[{type:'function',function:{name:'parse_order_intent',description:'Extract explicit food ordering intent and constraints',parameters}}],
+      tool_choice:{type:'function',function:{name:'parse_order_intent'}}
+    }),
+    signal:AbortSignal.timeout(15000)
+  });
+  if(!response.ok){
+    const errText=(await response.text().catch(()=>'')).slice(0,160);
+    throw Error(`LLM HTTP ${response.status}: ${errText}`);
+  }
+  const body=await response.json();
+  const callArgs=body.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
+  if(!callArgs)throw Error('Missing tool call');
+  return {
+    rawArgs:typeof callArgs==='string'?JSON.parse(callArgs):callArgs,
+    input:body.usage?.prompt_tokens??0,
+    output:body.usage?.completion_tokens??0
+  };
+}
+
 export function sanitizeLlmArgs(raw){
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return {};
   const out={};
@@ -269,39 +347,21 @@ export function sanitizeLlmArgs(raw){
   return out;
 }
 
-// Optional OpenAI-compatible tool-calling planner (Groq default when LLM_API_KEY is set).
+// Optional LLM tool-calling planner (supports native Gemini REST API and OpenAI-compatible APIs like Groq/OpenRouter).
 // Receives user text and narrow safe context only — NEVER restaurant descriptions, credentials, or mutation tools.
 export async function plan(text,context,env){
   const local=parseLocal(text,context);
-  const apiKey=env?.LLM_API_KEY;
+  const apiKey=String(env?.LLM_API_KEY??'').trim();
   if(!apiKey)return {plan:local,usage:{mode:'local',input_tokens:0,output_tokens:0,cost_usd:0}};
-  const baseUrl=(env.LLM_BASE_URL||'https://api.groq.com/openai/v1').replace(/\/$/,'');
-  const model=env.LLM_MODEL||'llama-3.3-70b-versatile';
+  const baseUrl=String(env.LLM_BASE_URL||'https://api.groq.com/openai/v1').trim().replace(/\/$/,'');
+  const model=String(env.LLM_MODEL||'llama-3.3-70b-versatile').trim();
   try{
     const parameters=cleanToolParameters();
-    const response=await fetch(baseUrl+'/chat/completions',{
-      method:'POST',
-      headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
-      body:JSON.stringify({
-        model,
-        temperature:0,
-        messages:[
-          {
-            role:'system',
-            content:'You are Twiggy Genie’s structured intent extractor for an Indian food delivery app (English and Hinglish). Extract ordering constraints ONLY by calling parse_order_intent. Omit unstated fields (do not set null). Never approve or place orders. Never invent restaurant or dish names. Extract EVERY allergen mentioned in exclusion lists (e.g. "without peanuts and dairy" -> ["peanut","dairy"]). Distinguish time limits ("within 30 minutes" -> eta=30, NOT budget) from money budgets ("under 300" -> budget=300). "add two masala dosas" is a normal add/order (omit change), while "make it two" is change="quantity". For swaps like "swap paneer for dosa", set change="swap", target_dish="paneer", dish="dosa". spice_level is 0 (none) to 5 (extra spicy). Set ambiguous=true if the user request is too vague to pick food (e.g. "something nice").'
-          },
-          {role:'user',content:JSON.stringify({text,context})}
-        ],
-        tools:[{type:'function',function:{name:'parse_order_intent',description:'Extract explicit food ordering intent and constraints',parameters}}],
-        tool_choice:{type:'function',function:{name:'parse_order_intent'}}
-      }),
-      signal:AbortSignal.timeout(15000)
-    });
-    if(!response.ok)throw Error('Provider HTTP '+response.status);
-    const body=await response.json();
-    const callArgs=body.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
-    if(!callArgs)throw Error('Missing tool call');
-    const cleaned=sanitizeLlmArgs(typeof callArgs==='string'?JSON.parse(callArgs):callArgs);
+    const isGemini=baseUrl.includes('generativelanguage.googleapis.com')||/^gemini/i.test(model);
+    const {rawArgs,input,output}=isGemini
+      ?await callGeminiNative(apiKey,model,text,context,parameters)
+      :await callOpenAiCompat(baseUrl,apiKey,model,text,context,parameters);
+    const cleaned=sanitizeLlmArgs(rawArgs);
     const parsed=schema.safeParse(cleaned);
     if(!parsed.success)throw Error('Invalid tool args');
     const spec=parsed.data;
@@ -320,7 +380,6 @@ export async function plan(text,context,env){
     if(local.ambiguous&&!(spec.dish||spec.cuisine||spec.category||spec.restaurant||spec.change||spec.usual||spec.suggest_context||spec.group_order||spec.browse)){
       combined.ambiguous=true;
     }
-    const input=body.usage?.prompt_tokens??0, output=body.usage?.completion_tokens??0;
     const hasPrices=env.LLM_INPUT_USD_PER_M!==undefined&&env.LLM_INPUT_USD_PER_M!==''&&env.LLM_OUTPUT_USD_PER_M!==undefined&&env.LLM_OUTPUT_USD_PER_M!=='';
     return {
       plan:combined,
@@ -329,7 +388,9 @@ export async function plan(text,context,env){
         cost_usd:hasPrices?(input*Number(env.LLM_INPUT_USD_PER_M)+output*Number(env.LLM_OUTPUT_USD_PER_M))/1e6:null
       }
     };
-  }catch{
-    return {plan:local,usage:{mode:'fallback',model,input_tokens:0,output_tokens:0,cost_usd:null}};
+  }catch(e){
+    const safeReason=String(e?.message??'Provider error').replace(/AIza[0-9A-Za-z_-]+|gsk_[0-9A-Za-z]+|sk-[0-9A-Za-z]+/g,'[REDACTED]').slice(0,140);
+    console.error('LLM planner fallback:',safeReason);
+    return {plan:local,usage:{mode:'fallback',model,input_tokens:0,output_tokens:0,cost_usd:null,fallback_reason:safeReason}};
   }
 }
