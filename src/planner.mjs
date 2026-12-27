@@ -221,10 +221,20 @@ export function parseLocal(text,context={}){
   return result;
 }
 
+function stripUnsupportedJsonSchema(node){
+  if(!node||typeof node!=='object')return node;
+  if(Array.isArray(node))return node.map(stripUnsupportedJsonSchema);
+  const out={};
+  for(const [k,v] of Object.entries(node)){
+    // Keep pure OpenAPI-3.0 subset so Gemini, Groq, OpenRouter, and OpenAI all accept it cleanly.
+    if(['$schema','additionalProperties','maxLength','minLength','minimum','maximum','exclusiveMinimum','exclusiveMaximum'].includes(k))continue;
+    out[k]=stripUnsupportedJsonSchema(v);
+  }
+  return out;
+}
+
 function cleanToolParameters(){
-  const raw=z.toJSONSchema(schema);
-  delete raw.$schema;
-  return raw;
+  return stripUnsupportedJsonSchema(z.toJSONSchema(schema));
 }
 
 export function sanitizeLlmArgs(raw){
@@ -285,7 +295,7 @@ export async function plan(text,context,env){
         tools:[{type:'function',function:{name:'parse_order_intent',description:'Extract explicit food ordering intent and constraints',parameters}}],
         tool_choice:{type:'function',function:{name:'parse_order_intent'}}
       }),
-      signal:AbortSignal.timeout(10000)
+      signal:AbortSignal.timeout(15000)
     });
     if(!response.ok)throw Error('Provider HTTP '+response.status);
     const body=await response.json();
