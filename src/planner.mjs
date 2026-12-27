@@ -255,8 +255,35 @@ export function toGeminiSchema(node){
 
 const SYSTEM_PROMPT='You are Twiggy Genie’s structured intent extractor for an Indian food delivery app (English and Hinglish). Extract ordering constraints ONLY by calling parse_order_intent. Omit unstated fields (do not set null). Never approve or place orders. Never invent restaurant or dish names. Extract EVERY allergen mentioned in exclusion lists (e.g. "without peanuts and dairy" -> ["peanut","dairy"]). Distinguish time limits ("within 30 minutes" -> eta=30, NOT budget) from money budgets ("under 300" -> budget=300). "add two masala dosas" is a normal add/order (omit change), while "make it two" is change="quantity". For swaps like "swap paneer for dosa", set change="swap", target_dish="paneer", dish="dosa". spice_level is 0 (none) to 5 (extra spicy). Set ambiguous=true if the user request is too vague to pick food (e.g. "something nice").';
 
-async function callGeminiNative(apiKey,model,text,context,parameters){
-  const cleanModel=model.replace(/^models\//,'');
+let resolvedGeminiModel=null;
+
+async function discoverGeminiFlashModels(apiKey,excludeModel){
+  try{
+    const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',{
+      headers:{'x-goog-api-key':apiKey},
+      signal:AbortSignal.timeout(8000)
+    });
+    if(!res.ok)return [];
+    const body=await res.json();
+    const exclude=excludeModel.replace(/^models\//,'');
+    const candidates=(body.models??[])
+      .filter(m=>Array.isArray(m.supportedGenerationMethods)&&m.supportedGenerationMethods.includes('generateContent'))
+      .map(m=>String(m.name??'').replace(/^models\//,''))
+      .filter(name=>/^gemini-/i.test(name)&&/flash/i.test(name)&&name!==exclude&&!/tts|image|audio|embedding|robotics|computer|live|thinking-exp|1\.5|2\.0/i.test(name));
+    // Prefer newest version number and non-lite/lite flash cleanly (descending sort puts latest versions first).
+    candidates.sort((a,b)=>{
+      const va=parseFloat(a.match(/gemini-(\d+(?:\.\d+)?)/i)?.[1]??'0');
+      const vb=parseFloat(b.match(/gemini-(\d+(?:\.\d+)?)/i)?.[1]??'0');
+      if(vb!==va)return vb-va;
+      const la=a.includes('lite')?1:0, lb=b.includes('lite')?1:0;
+      return lb-la||a.localeCompare(b);
+    });
+    return candidates;
+  }catch{return [];}
+}
+
+async function invokeGeminiModel(apiKey,modelName,text,context,parameters){
+  const cleanModel=modelName.replace(/^models\//,'');
   const url=`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`;
   const response=await fetch(url,{
     method:'POST',
@@ -272,7 +299,9 @@ async function callGeminiNative(apiKey,model,text,context,parameters){
   });
   if(!response.ok){
     const errText=(await response.text().catch(()=>'')).slice(0,160);
-    throw Error(`Gemini HTTP ${response.status}: ${errText}`);
+    const err=Error(`Gemini HTTP ${response.status}: ${errText}`);
+    err.status=response.status;
+    throw err;
   }
   const body=await response.json();
   const parts=body.candidates?.[0]?.content?.parts??[];
@@ -280,9 +309,30 @@ async function callGeminiNative(apiKey,model,text,context,parameters){
   if(!fc?.args)throw Error('Gemini returned no functionCall');
   return {
     rawArgs:fc.args,
+    usedModel:cleanModel,
     input:body.usageMetadata?.promptTokenCount??0,
     output:body.usageMetadata?.candidatesTokenCount??0
   };
+}
+
+async function callGeminiNative(apiKey,model,text,context,parameters){
+  const primary=resolvedGeminiModel||model;
+  try{
+    return await invokeGeminiModel(apiKey,primary,text,context,parameters);
+  }catch(e){
+    if(e.status!==404)throw e;
+    resolvedGeminiModel=null;
+    const discovered=await discoverGeminiFlashModels(apiKey,primary);
+    let lastErr=e;
+    for(const cand of discovered.slice(0,3)){
+      try{
+        const ok=await invokeGeminiModel(apiKey,cand,text,context,parameters);
+        resolvedGeminiModel=cand;
+        return ok;
+      }catch(err){lastErr=err;if(err.status!==404)throw err;}
+    }
+    throw lastErr;
+  }
 }
 
 async function callOpenAiCompat(baseUrl,apiKey,model,text,context,parameters){
@@ -358,9 +408,10 @@ export async function plan(text,context,env){
   try{
     const parameters=cleanToolParameters();
     const isGemini=baseUrl.includes('generativelanguage.googleapis.com')||/^gemini/i.test(model);
-    const {rawArgs,input,output}=isGemini
+    const {rawArgs,input,output,usedModel}=isGemini
       ?await callGeminiNative(apiKey,model,text,context,parameters)
       :await callOpenAiCompat(baseUrl,apiKey,model,text,context,parameters);
+    const finalModel=usedModel||model;
     const cleaned=sanitizeLlmArgs(rawArgs);
     const parsed=schema.safeParse(cleaned);
     if(!parsed.success)throw Error('Invalid tool args');
@@ -384,7 +435,7 @@ export async function plan(text,context,env){
     return {
       plan:combined,
       usage:{
-        mode:'llm',model,input_tokens:input,output_tokens:output,
+        mode:'llm',model:finalModel,input_tokens:input,output_tokens:output,
         cost_usd:hasPrices?(input*Number(env.LLM_INPUT_USD_PER_M)+output*Number(env.LLM_OUTPUT_USD_PER_M))/1e6:null
       }
     };
