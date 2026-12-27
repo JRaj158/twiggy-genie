@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Twiggy Genie · Join Group Order</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/"><span class="brand-icon">t<span>.</span></span><span>twiggy <b>genie</b></span></a>
+  <div class="top-actions"><span class="simulation">Group Order Guest View</span></div>
+</header>
+<main class="group-page">
+  <section class="group-hero">
+    <h1 id="gTitle">Loading group order…</h1>
+    <p id="gMeta" class="muted"></p>
+    <div class="group-guest-bar">
+      <label>Your name<input id="guestName" type="text" placeholder="e.g. Priya" maxlength="40" value="Friend"></label>
+      <label>Search dishes<input id="dishSearch" type="text" placeholder="Search dosa, paneer, biryani…"></label>
+    </div>
+    <div id="gError" class="error" role="alert"></div>
+  </section>
+  <div class="group-grid">
+    <section>
+      <h2>Available safe dishes</h2>
+      <div id="catalogList" class="catalog-grid"></div>
+    </section>
+    <aside class="cart-panel group-side">
+      <div class="cart-heading"><h2>Group basket</h2><span id="gCount" class="count">0</span></div>
+      <div id="gItems"></div>
+      <div class="cart-summary"><div><span>Group subtotal</span><strong id="gTotal">₹0</strong></div><p class="muted">The host reviews and confirms checkout from their Twiggy Genie screen.</p></div>
+    </aside>
+  </div>
+</main>
+<script>
+'use strict';
+const code=location.pathname.split('/').filter(Boolean).at(-1);
+const $=id=>document.getElementById(id);
+const fmt=n=>'₹'+Number(n).toLocaleString('en-IN');
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
+let group=null, dishes=[];
+async function api(path,method='GET',body){
+  const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},...(body!==undefined?{body:JSON.stringify(body)}:{})});
+  const d=await r.json();if(!r.ok)throw Error(d.message||'Request failed');return d;
+}
+function renderGroup(){
+  $('gTitle').textContent=group.title+' ('+group.code+')';
+  $('gMeta').textContent='City: '+group.city+' · Open restaurants (host diet, allergen & budget checks run on host import)';
+  $('gCount').textContent=group.items.reduce((s,i)=>s+i.quantity,0);
+  $('gTotal').textContent=fmt(group.total);
+  const box=$('gItems');box.replaceChildren();
+  if(!group.items.length){box.append(el('p','muted','No items added yet. Pick a dish from the left!'));return;}
+  for(const i of group.items){
+    const card=el('div','cart-item');
+    card.append(el('h3','',i.name+' × '+i.quantity),el('p','', 'Added by '+i.guest_name+' · '+i.restaurant_name+' · '+fmt(i.line_total)));
+    const rm=el('button','text-button','Remove');
+    rm.onclick=async()=>{try{group=await api('/api/group/'+code+'/items/'+i.item_id,'DELETE');renderGroup();}catch(e){$('gError').textContent=e.message;}};
+    card.append(rm);box.append(card);
+  }
+}
+function renderCatalog(){
+  const box=$('catalogList');box.replaceChildren();
+  if(!dishes.length){box.append(el('p','muted','No matching open dishes found.'));return;}
+  for(const d of dishes){
+    const card=el('div','cart-item');
+    card.append(el('h3','',d.name),el('p','',d.restaurant_name+' · '+d.cuisine+' · '+d.veg_type+' · spice '+d.spice_level+'/5 · '+d.delivery_eta+' min'));
+    const row=el('div','cart-line');
+    row.append(el('strong','',fmt(d.price)));
+    const btn=el('button','secondary','+ Add');
+    btn.onclick=async()=>{$('gError').textContent='';try{group=await api('/api/group/'+code+'/items','POST',{guest_name:$('guestName').value||'Friend',dish_id:d.id,quantity:1});renderGroup();}catch(e){$('gError').textContent=e.message;}};
+    row.append(btn);card.append(row);box.append(card);
+  }
+}
+async function loadCatalog(q=''){
+  const url='/api/group/'+code+'/catalog'+(q?'?query='+encodeURIComponent(q):'');
+  const data=await api(url);dishes=data.dishes;renderCatalog();
+}
+async function init(){
+  try{group=await api('/api/group/'+code);renderGroup();await loadCatalog();}
+  catch(e){$('gTitle').textContent='Group order unavailable';$('gError').textContent=e.message;}
+}
+let t; $('dishSearch').addEventListener('input',e=>{clearTimeout(t);t=setTimeout(()=>loadCatalog(e.target.value.trim()),200);});
+init();
+</script>
+</body>
+</html>

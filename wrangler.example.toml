@@ -1,0 +1,11 @@
+# Copy to wrangler.toml and replace database_id with the ID from wrangler d1 create.
+name = "twiggy-genie"
+main = "dist/server/index.js"
+compatibility_date = "2025-11-25"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "twiggy-genie"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "drizzle"

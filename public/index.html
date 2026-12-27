@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#cf4b2d">
+  <title>Twiggy Genie · Your food, sorted</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/" aria-label="Twiggy Genie home"><span class="brand-icon">t<span>.</span></span><span>twiggy <b>genie</b></span></a>
+  <div class="top-actions">
+    <span class="simulation">Simulated orders</span>
+    <button id="groupBtn" class="text-button" hidden>Group order</button>
+    <button id="profileBtn" class="text-button" hidden>Profile</button>
+    <button id="logoutBtn" class="text-button" hidden>Sign out</button>
+  </div>
+</header>
+<main class="shell">
+  <aside class="sidebar">
+    <div class="side-title">YOUR PREFERENCES</div>
+    <div id="profileCard" class="profile-card"><p class="muted">Sign in to set your delivery preferences.</p></div>
+    <button id="editProfile" class="secondary full" hidden>Manage preferences</button>
+    <div id="usualBox" class="usual-box" hidden>
+      <div class="side-title mt-sm">YOUR USUAL</div>
+      <button id="usualBtn" class="usual-card"></button>
+    </div>
+    <div class="side-title mt">ORDER HISTORY</div>
+    <div id="history"><p class="muted">Your orders will appear here.</p></div>
+    <div class="side-footer"><span class="small-dot"></span> Secure, per-user MCP at <code>/mcp</code></div>
+  </aside>
+  <section class="conversation">
+    <div class="chat-header">
+      <div class="assistant-avatar">g<span>✦</span></div>
+      <div><h1>Genie</h1><p id="agentStatus">Tell me what you're craving — English or Hinglish.</p></div>
+      <button id="voiceToggle" class="icon-button" title="Toggle spoken answers" aria-label="Toggle spoken answers">🔇</button>
+    </div>
+    <div id="contextBar" class="context-bar" hidden>
+      <div class="context-meta"><strong id="contextHeadline"></strong><span id="contextReason" class="muted"></span></div>
+      <div id="contextPicks" class="context-picks"></div>
+    </div>
+    <div id="messages" class="messages" aria-live="polite">
+      <div id="welcome" class="welcome">
+        <span class="welcome-illustration">✳</span>
+        <h2>Good food.<br>Less guessing.</h2>
+        <p>Ask in English, Hinglish, or voice. Genie searches open restaurants, enforces your diet, allergens and budget in code, and always confirms before ordering.</p>
+        <div class="examples">
+          <button class="suggestion" data-message="Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian">🌶️ Spicy under ₹300</button>
+          <button class="suggestion" data-message="Bhai kuch kam teekha Veg mangwa do 350 ke andar">🇮🇳 Hinglish Veg</button>
+          <button class="suggestion" data-message="Suggest something good for this weather right now">🌤️ Weather picks</button>
+          <button class="suggestion" data-message="Start a group order with friends">👥 Group order</button>
+        </div>
+      </div>
+    </div>
+    <div id="suggestedConfirm" class="confirmation-actions" hidden><button id="yesBtn" class="primary">Yes, confirm</button><button id="noBtn" class="secondary">Not now</button></div>
+    <div class="composer">
+      <form id="messageForm">
+        <button type="button" class="icon-button" id="micBtn" title="Voice order (en-IN)" aria-label="Voice order">🎙</button>
+        <textarea id="messageInput" rows="1" maxlength="2000" placeholder="What are you craving? (English or Hinglish)" aria-label="Order message" required></textarea>
+        <button id="sendBtn" type="submit" class="send" aria-label="Send message">↑</button>
+      </form>
+      <div class="disclaimer">Genie uses labelled + named allergens only. Verify cross-contact with the restaurant. Simulated commerce — no real payment.</div>
+    </div>
+  </section>
+  <aside class="cart-panel" aria-live="polite">
+    <div class="cart-heading"><h2>Your cart</h2><span id="cartCount" class="count">0</span></div>
+    <div id="cartItems" class="cart-items"><div class="empty-cart"><span>🛍</span><h3>Nothing in your cart yet</h3><p>Genie will help you find something good.</p></div></div>
+    <div id="cartSummary" class="cart-summary" hidden>
+      <div><span>Subtotal</span><strong id="cartTotal">₹0</strong></div>
+      <div><span>Estimated delivery</span><strong id="cartETA">—</strong></div>
+      <div><span>Active cart budget</span><strong id="cartBudget">—</strong></div>
+      <button id="checkoutBtn" class="primary full">Preview order</button>
+      <button id="clearCart" class="text-button full">Clear cart</button>
+    </div>
+    <div class="safety-note"><span>✓</span><div><strong>Guardrails enforced in code</strong><p>Diet, allergens, open hours, budget &amp; ₹2,000 double-confirmation are enforced server-side.</p></div></div>
+    <div id="trackingPanel" class="tracking" hidden>
+      <h3>Live order tracking</h3>
+      <p id="trackingId" class="muted"></p>
+      <ol id="trackingSteps"></ol>
+      <button id="cancelOrder" class="secondary full" hidden>Cancel order</button>
+    </div>
+  </aside>
+</main>
+
+<dialog id="authDialog">
+  <div class="dialog-layout">
+    <div class="dialog-brand"><span class="brand-icon">t<span>.</span></span><p>YOUR CRAVINGS, SIMPLIFIED.</p><h2>Let’s find your next bite.</h2><p>Set your city, diet, allergens and budget. Every cart and MCP session is isolated per user.</p><span class="dialog-art">✳</span></div>
+    <div class="dialog-form">
+      <div class="tabs"><button id="demoTab" class="active">Quick demo</button><button id="signupTab">Sign up</button><button id="loginTab">Log in</button></div>
+      <form id="authForm">
+        <h2 id="authTitle">Start a fresh demo</h2>
+        <p class="muted" id="authSub">No email required. Each demo has an isolated cart and order history.</p>
+        <div id="credentials" hidden><label>Email<input id="email" type="email" autocomplete="email"></label><label>Password<input id="password" type="password" autocomplete="current-password" minlength="8"></label></div>
+        <div id="authFields"></div>
+        <div id="authError" class="error" role="alert"></div>
+        <button type="submit" class="primary full" id="authSubmit">Start ordering</button>
+      </form>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="profileDialog">
+  <div class="profile-modal">
+    <div class="modal-header"><h2>Delivery preferences</h2><button id="closeProfile" class="icon-button" aria-label="Close preferences">×</button></div>
+    <form id="profileForm">
+      <div id="profileFields"></div>
+      <p class="muted">Changing preferences invalidates old order previews and removes incompatible cart items.</p>
+      <div id="profileError" class="error" role="alert"></div>
+      <button type="submit" class="primary full">Save preferences</button>
+    </form>
+    <button id="copyToken" class="secondary full">Copy MCP bearer token</button>
+    <p class="muted">Use with Streamable HTTP at <code>/mcp</code> as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+  </div>
+</dialog>
+
+<dialog id="groupDialog">
+  <div class="profile-modal">
+    <div class="modal-header"><h2>Group order</h2><button id="closeGroup" class="icon-button" aria-label="Close group order">×</button></div>
+    <p class="muted">Share a link so friends can pick dishes in your city without needing your login. Importing checks every dish against your profile guardrails.</p>
+    <div id="groupCreateBox">
+      <label>Group title<input id="groupTitleInput" type="text" value="Friends Lunch" maxlength="80"></label>
+      <button id="createGroupBtn" class="primary full">Create shareable group link</button>
+    </div>
+    <div id="groupActiveBox" hidden>
+      <div class="share-box"><code id="groupLinkText"></code><button id="copyGroupLink" class="secondary">Copy link</button></div>
+      <div class="group-actions-row"><strong id="groupSummaryText">0 friend items</strong><button id="refreshGroupBtn" class="text-button">Refresh</button></div>
+      <div id="groupItemsList" class="group-items"></div>
+      <div id="groupError" class="error" role="alert"></div>
+      <button id="importGroupBtn" class="primary full">Import into my cart &amp; preview</button>
+    </div>
+  </div>
+</dialog>
+</body>
+</html>
